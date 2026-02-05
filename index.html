@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>1週間カレンダー 学費・お小遣い管理アプリ</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 1000px;
+      margin: 20px auto;
+      padding: 20px;
+      background: #f7f7f7;
+      border-radius: 10px;
+    }
+    h1 {
+      text-align: center;
+    }
+    .box {
+      background: #fff;
+      padding: 15px;
+      border-radius: 8px;
+      margin-bottom: 20px;
+      box-shadow: 0 0 5px rgba(0,0,0,0.1);
+    }
+    input, select {
+      padding: 8px;
+      margin: 5px 0;
+      width: 100%;
+      box-sizing: border-box;
+    }
+    button {
+      padding: 10px 15px;
+      margin-top: 10px;
+      width: 100%;
+      background: #4CAF50;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #45a049;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: center;
+    }
+    th, td {
+      padding: 10px;
+      border: 1px solid #ddd;
+      height: 130px;
+      vertical-align: top;
+    }
+    .today {
+      background: #e0f7fa;
+    }
+    .income { color: green; }
+    .expense { color: red; }
+    .balance { color: #333; font-weight: bold; }
+    .day-info {
+      font-size: 12px;
+      text-align: left;
+      margin-top: 8px;
+    }
+
+    /* 日付を大きくする */
+    table td strong {
+      font-size: 18px;
+      display: block;
+      margin-bottom: 6px;
+    }
+
+    /* 週ラベルを大きくする */
+    #weekLabel {
+      font-size: 20px;
+      font-weight: bold;
+      text-align: center;
+      margin-bottom: 10px;
+    }
+
+    /* 週ラベルを1列にしてボタンを下に並べる */
+    .weekControls {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .weekControls button {
+      width: 48%;
+      margin-top: 0;
+    }
+
+    /* 円グラフ表示用 */
+    .charts {
+      display: flex;
+      gap: 20px;
+      flex-wrap: wrap;
+    }
+    .chartBox {
+      width: 48%;
+    }
+    @media (max-width: 800px) {
+      .chartBox {
+        width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <h1>1週間カレンダー 学費・お小遣い管理アプリ</h1>
+
+  <div class="box">
+    <h2>収入・支出を追加</h2>
+    <label>日付</label>
+    <input id="date" type="date">
+
+    <label>種類</label>
+    <select id="type" onchange="updateCategoryOptions()">
+      <option value="income">収入</option>
+      <option value="expense">支出</option>
+    </select>
+
+    <label>カテゴリ</label>
+    <select id="category" onchange="checkOther()"></select>
+
+    <!-- その他詳細入力欄 -->
+    <div id="otherDetailBox" style="display:none;">
+      <label>その他詳細</label>
+      <input id="otherDetail" type="text" placeholder="例：旅行、誕生日プレゼントなど">
+    </div>
+
+    <label>金額</label>
+    <input id="amount" type="number" placeholder="例：5000">
+
+    <button onclick="addEntry()">追加</button>
+  </div>
+
+  <div class="box">
+    <h2>週間カレンダー</h2>
+    <div id="weekLabel"></div>
+    <div class="weekControls">
+      <button onclick="changeWeek(-1)">◀ 前週</button>
+      <button onclick="changeWeek(1)">次週 ▶</button>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>日</th><th>月</th><th>火</th><th>水</th><th>木</th><th>金</th><th>土</th>
+        </tr>
+      </thead>
+      <tbody id="weekBody"></tbody>
+    </table>
+  </div>
+
+  <div class="box">
+    <h2>今月の合計</h2>
+    <p id="monthlyTotal">読み込み中...</p>
+  </div>
+
+  <!-- ここから円グラフ -->
+  <div class="box">
+    <h2>カテゴリー別円グラフ（今月）</h2>
+    <div class="charts">
+      <div class="chartBox">
+        <h3>収入</h3>
+        <canvas id="incomeChart"></canvas>
+      </div>
+      <div class="chartBox">
+        <h3>支出</h3>
+        <canvas id="expenseChart"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="box">
+    <h2>選択日</h2>
+    <p id="selectedDateText">日付を選んでください</p>
+    <table>
+      <thead>
+        <tr>
+          <th>種類</th><th>カテゴリ</th><th>金額</th><th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="selectedList"></tbody>
+    </table>
+  </div>
+
+  <!-- Chart.js と DataLabels プラグイン読み込み -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels"></script>
+
+  <script>
+    let entries = [];
+    let selectedDate = null;
+    let incomeChart = null;
+    let expenseChart = null;
+
+    if (localStorage.getItem('moneyAppEntries')) {
+      entries = JSON.parse(localStorage.getItem('moneyAppEntries'));
+    }
+
+    let baseDate = new Date();
+
+    function saveToLocal() {
+      localStorage.setItem('moneyAppEntries', JSON.stringify(entries));
+    }
+
+    const incomeCategories = ["アルバイト", "仕送り", "お小遣い", "その他"];
+    const expenseCategories = [
+      "食費", "日用品", "衣服", "美容", "医療費",
+      "教育費", "光熱費", "交通費", "住居費", "遊び",
+      "必需品", "その他"
+    ];
+
+    function updateCategoryOptions() {
+      const type = document.getElementById('type').value;
+      const categorySelect = document.getElementById('category');
+      categorySelect.innerHTML = '';
+
+      const categories = type === 'income' ? incomeCategories : expenseCategories;
+      categories.forEach(c => {
+        const option = document.createElement('option');
+        option.value = c;
+        option.textContent = c;
+        categorySelect.appendChild(option);
+      });
+
+      checkOther();
+    }
+
+    function checkOther() {
+      const category = document.getElementById('category').value;
+      const box = document.getElementById('otherDetailBox');
+      box.style.display = category === 'その他' ? 'block' : 'none';
+    }
+
+    function addEntry() {
+      const date = document.getElementById('date').value;
+      const type = document.getElementById('type').value;
+      let category = document.getElementById('category').value;
+      const amount = Number(document.getElementById('amount').value);
+
+      if (category === 'その他') {
+        const detail = document.getElementById('otherDetail').value.trim();
+        if (!detail) {
+          alert('「その他」の詳細を入力してください。');
+          return;
+        }
+        category = `その他(${detail})`;
+      }
+
+      if (!date || !category || amount <= 0) {
+        alert('日付・カテゴリ・金額を正しく入力してください。');
+        return;
+      }
+
+      entries.push({ date, type, category, amount });
+      saveToLocal();
+      renderWeek();
+      renderSelected();
+      renderMonthlyTotal();
+      renderCharts();
+
+      document.getElementById('date').value = '';
+      document.getElementById('amount').value = '';
+      document.getElementById('otherDetail').value = '';
+    }
+
+    function deleteEntry(index) {
+      entries.splice(index, 1);
+      saveToLocal();
+      renderWeek();
+      renderSelected();
+      renderMonthlyTotal();
+      renderCharts();
+    }
+
+    function changeWeek(offset) {
+      baseDate.setDate(baseDate.getDate() + offset * 7);
+      renderWeek();
+    }
+
+    function getWeekStart(d) {
+      const date = new Date(d);
+      const day = date.getDay();
+      date.setDate(date.getDate() - day);
+      return date;
+    }
+
+    function renderWeek() {
+      const weekBody = document.getElementById('weekBody');
+      weekBody.innerHTML = '';
+
+      const weekStart = getWeekStart(baseDate);
+      const weekLabel = document.getElementById('weekLabel');
+      const weekEnd = new Date(weekStart);
+      weekEnd.setDate(weekStart.getDate() + 6);
+      weekLabel.innerText = `${weekStart.toISOString().slice(0,10)} 〜 ${weekEnd.toISOString().slice(0,10)}`;
+
+      const tr = document.createElement('tr');
+
+      for (let i = 0; i < 7; i++) {
+        const dayDate = new Date(weekStart);
+        dayDate.setDate(weekStart.getDate() + i);
+        const dateStr = dayDate.toISOString().slice(0, 10);
+
+        const cell = document.createElement('td');
+        cell.innerHTML = `
+          <strong>${dateStr}</strong>
+          <div class="day-info">${getDailyTotal(dateStr)}</div>
+        `;
+        cell.onclick = () => selectDate(dateStr);
+
+        const todayStr = new Date().toISOString().slice(0, 10);
+        if (dateStr === todayStr) {
+          cell.classList.add('today');
+        }
+
+        tr.appendChild(cell);
+      }
+
+      weekBody.appendChild(tr);
+      renderMonthlyTotal();
+      renderCharts();
+    }
+
+    function getDailyTotal(dateStr) {
+      const dayEntries = entries.filter(e => e.date === dateStr);
+      if (dayEntries.length === 0) return '収入：0円 / 支出：0円';
+
+      const income = dayEntries
+        .filter(e => e.type === 'income')
+        .reduce((sum, e) => sum + e.amount, 0);
+
+      const expense = dayEntries
+        .filter(e => e.type === 'expense')
+        .reduce((sum, e) => sum + e.amount, 0);
+
+      const balance = income - expense;
+
+      const categoryList = dayEntries.map(e => {
+        const sign = e.type === 'income' ? '+' : '-';
+        const cls = e.type === 'income' ? 'income' : 'expense';
+        return `<span class="${cls}">${sign}${e.category}：${e.amount}円</span>`;
+      }).join('<br>');
+
+      return `
+        ${categoryList}
+        <hr>
+        合計：<span class="balance">${balance >= 0 ? '+' : ''}${balance}円</span>
+      `;
+    }
+
+    function selectDate(dateStr) {
+      selectedDate = dateStr;
+      renderSelected();
+    }
+
+    function renderSelected() {
+      const selectedDateText = document.getElementById('selectedDateText');
+      const selectedList = document.getElementById('selectedList');
+      selectedList.innerHTML = '';
+
+      if (!selectedDate) {
+        selectedDateText.innerText = '日付を選んでください';
+        return;
+      }
+
+      selectedDateText.innerText = `${selectedDate} の収支`;
+
+      const dayEntries = entries.filter(e => e.date === selectedDate);
+      dayEntries.forEach((entry) => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="${entry.type === 'income' ? 'income' : 'expense'}">
+            ${entry.type === 'income' ? '収入' : '支出'}
+          </td>
+          <td>${entry.category}</td>
+          <td>${entry.amount}円</td>
+          <td><button onclick="deleteEntry(${entries.indexOf(entry)})">削除</button></td>
+        `;
+        selectedList.appendChild(tr);
+      });
+    }
+
+    function renderMonthlyTotal() {
+      const now = new Date();
+      const year = now.getFullYear();
+      const month = now.getMonth();
+
+      const monthEntries = entries.filter(e => {
+        const d = new Date(e.date);
+        return d.getFullYear() === year && d.getMonth() === month;
+      });
+
+      const income = monthEntries
+        .filter(e => e.type === 'income')
+        .reduce((sum, e) => sum + e.amount, 0);
+
+      const expense = monthEntries
+        .filter(e => e.type === 'expense')
+        .reduce((sum, e) => sum + e.amount, 0);
+
+      const balance = income - expense;
+
+      document.getElementById('monthlyTotal').innerHTML = `
+        収入：<span class="income">+${income}円</span><br>
+        支出：<span class="expense">-${expense}円</span><br>
+        合計：<span class="balance">${balance >= 0 ? '+' : ''}${balance}円</span>
+      `;
+    }
+
+    // ===========================
+    // 円グラフ描画（文字表示あり）
+    // ===========================
+    function getMonthlyCategoryData(type) {
+      const now = new Date();
+      const year = now.getFullYear();
+      const month = now.getMonth();
+
+      const monthEntries = entries.filter(e => {
+        const d = new Date(e.date);
+        return d.getFullYear() === year && d.getMonth() === month && e.type === type;
+      });
+
+      const totals = {};
+      monthEntries.forEach(e => {
+        totals[e.category] = (totals[e.category] || 0) + e.amount;
+      });
+
+      const labels = Object.keys(totals);
+      const data = labels.map(l => totals[l]);
+
+      return { labels, data };
+    }
+
+    function randomColor() {
+      const r = Math.floor(Math.random() * 200);
+      const g = Math.floor(Math.random() * 200);
+      const b = Math.floor(Math.random() * 200);
+      return `rgba(${r}, ${g}, ${b}, 0.7)`;
+    }
+
+    function renderCharts() {
+      const incomeData = getMonthlyCategoryData('income');
+      const expenseData = getMonthlyCategoryData('expense');
+
+      const incomeColors = incomeData.labels.map(() => randomColor());
+      const expenseColors = expenseData.labels.map(() => randomColor());
+
+      // 収入グラフ
+      if (incomeChart) incomeChart.destroy();
+      incomeChart = new Chart(document.getElementById('incomeChart'), {
+        type: 'pie',
+        data: {
+          labels: incomeData.labels,
+          datasets: [{
+            data: incomeData.data,
+            backgroundColor: incomeColors,
+          }]
+        },
+        options: {
+          plugins: {
+            legend: { position: 'bottom' },
+            datalabels: {
+              color: '#fff',
+              formatter: (value, ctx) => {
+                const label = ctx.chart.data.labels[ctx.dataIndex];
+                const sum = ctx.chart.data.datasets[0].data.reduce((a, b) => a + b, 0);
+                const percentage = (value / sum * 100).toFixed(1);
+                return `${label}\n${percentage}%`;
+              },
+              font: {
+                weight: 'bold',
+                size: 12
+              }
+            }
+          }
+        },
+        plugins: [ChartDataLabels]
+      });
+
+      // 支出グラフ
+      if (expenseChart) expenseChart.destroy();
+      expenseChart = new Chart(document.getElementById('expenseChart'), {
+        type: 'pie',
+        data: {
+          labels: expenseData.labels,
+          datasets: [{
+            data: expenseData.data,
+            backgroundColor: expenseColors,
+          }]
+        },
+        options: {
+          plugins: {
+            legend: { position: 'bottom' },
+            datalabels: {
+              color: '#fff',
+              formatter: (value, ctx) => {
+                const label = ctx.chart.data.labels[ctx.dataIndex];
+                const sum = ctx.chart.data.datasets[0].data.reduce((a, b) => a + b, 0);
+                const percentage = (value / sum * 100).toFixed(1);
+                return `${label}\n${percentage}%`;
+              },
+              font: {
+                weight: 'bold',
+                size: 12
+              }
+            }
+          }
+        },
+        plugins: [ChartDataLabels]
+      });
+    }
+
+    updateCategoryOptions();
+    renderWeek();
+    renderCharts();
+  </script>
+
+</body>
+</html>
